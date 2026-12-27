@@ -1,4 +1,4 @@
-# 🏯 ZenJSON ![Travis (.com)](https://img.shields.io/travis/com/etienne-dldc/zenjson) ![npm bundle size](https://img.shields.io/bundlephobia/min/zenjson) ![Codecov](https://img.shields.io/codecov/c/gh/etienne-dldc/zenjson)
+# 🏯 ZenJSON
 
 > Transform custom types into JSON-compatible data.
 
