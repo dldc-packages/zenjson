@@ -1,10 +1,17 @@
-import { throwCustomTypeNotFound, throwInvalidResult } from "./erreur.ts";
+import { throwCustomTypeNotFound, throwInvalidJsonValue, throwInvalidResult } from "./erreur.ts";
 import { parseMetaPath } from "./meta.ts";
 import type { ITypedMap } from "./typedMap.ts";
 import { createTypedMap } from "./typedMap.ts";
-import type { IRestoreContext, TCustomTypes, TZenjsonMetaNode } from "./types.ts";
+import type { IRestoreContext, IZenjsonOptions, TCustomTypes, TZenjsonMetaNode } from "./types.ts";
 import { defaultTypes, validateTypes } from "./types.ts";
-import { hasOwn, isPlainObject, setOwn } from "./utils.ts";
+import {
+  formatIndexPath,
+  formatPropertyPath,
+  hasOwn,
+  isJsonSafePrimitive,
+  isPlainObject,
+  setOwn,
+} from "./utils.ts";
 
 interface IMetaTrieNode {
   annotation?: TZenjsonMetaNode;
@@ -16,21 +23,26 @@ interface IReadResult {
   readonly values?: TZenjsonMetaNode | Record<string, TZenjsonMetaNode>;
 }
 
-export function createRestore(customTypes: TCustomTypes): typeof restore {
+export function createRestore(
+  customTypes: TCustomTypes,
+  options?: IZenjsonOptions,
+): typeof restore {
   validateTypes(customTypes);
+  const strict = options?.invalidValue === "throw";
   return function restore(data: unknown, state?: ITypedMap): unknown {
-    return restoreInternal(data, customTypes, state);
+    return restoreInternal(data, customTypes, state, strict);
   };
 }
 
 export function restore(data: unknown, state?: ITypedMap): unknown {
-  return restoreInternal(data, defaultTypes, state);
+  return restoreInternal(data, defaultTypes, state, false);
 }
 
 function restoreInternal(
   data: unknown,
   customTypes: TCustomTypes,
   state: ITypedMap = createTypedMap(),
+  strict: boolean,
 ): unknown {
   const validTypes = customTypes.map((t) => t.name);
   const restoreCtx: IRestoreContext = {
@@ -38,6 +50,9 @@ function restoreInternal(
     state,
   };
   const { json, values } = readResult(data);
+  if (strict) {
+    assertJsonValue(json);
+  }
 
   if (values === undefined) {
     return copyJson(json);
@@ -181,4 +196,40 @@ function copyJson(value: unknown): unknown {
     return result;
   }
   return value;
+}
+
+function assertJsonValue(json: unknown): void {
+  const active = new WeakSet<object>();
+
+  function visit(value: unknown, path: string): void {
+    if (isJsonSafePrimitive(value)) {
+      return;
+    }
+    if (!Array.isArray(value) && !isPlainObject(value)) {
+      return throwInvalidJsonValue(path, value);
+    }
+    if (active.has(value)) {
+      return throwInvalidJsonValue(path, value);
+    }
+    active.add(value);
+    try {
+      if (Array.isArray(value)) {
+        for (let index = 0; index < value.length; index++) {
+          const itemPath = formatIndexPath(path, index);
+          if (!(index in value)) {
+            return throwInvalidJsonValue(itemPath, undefined);
+          }
+          visit(value[index], itemPath);
+        }
+        return;
+      }
+      for (const [key, item] of Object.entries(value)) {
+        visit(item, formatPropertyPath(path, key));
+      }
+    } finally {
+      active.delete(value);
+    }
+  }
+
+  visit(json, "$");
 }

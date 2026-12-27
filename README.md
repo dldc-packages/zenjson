@@ -59,7 +59,12 @@ By default ZenJSON supports the following types:
 
 - Any data normally supported in JSON (string, number, boolean, null, object,
   array)
+- `BigInt`
 - `Date`
+- `URL`
+- `RegExp`
+- `Temporal` objects: `Instant`, `ZonedDateTime`, `PlainDateTime`, `PlainDate`,
+  `PlainTime`, `PlainYearMonth`, `PlainMonthDay`, and `Duration`
 - Special numbers: `Infinity`, `-Infinity` and `NaN`
 - `undefined`
 
@@ -195,6 +200,46 @@ Each default type is exported and can be used individually:
 - `dateType` (name: `date`) handles `Date` objects
 - `undefinedType` (name: `undefined`) handles `undefined` values
 - `specialNumberType` (name: `number`) handles `NaN`, `Infinity` and `-Infinity`
+- `bigintType` (name: `bigint`) handles `BigInt` values
+- `urlType` (name: `url`) handles `URL` objects
+- `regExpType` (name: `regexp`) handles `RegExp` objects
+- `temporalType` (name: `temporal`) handles `Temporal` objects
+
+`Temporal` values are detected through their `Temporal.*` tag and stored as a
+string. Restoring them requires a global `Temporal` implementation. If you use
+`@js-temporal/polyfill`, assign it to `globalThis.Temporal` before calling
+`restore`.
+
+## Rejecting non-JSON values
+
+By default, values that are neither JSON nor handled by a configured type are
+passed through unchanged. This matches `JSON.stringify` behavior, which may
+silently drop or transform them.
+
+You can make `sanitize` and `restore` reject them instead:
+
+```ts
+import { createRestore, createSanitize, defaultTypes } from "@dldc/zenjson";
+
+const sanitize = createSanitize(defaultTypes, { invalidValue: "throw" });
+const restore = createRestore(defaultTypes, { invalidValue: "throw" });
+
+sanitize({ count: 10n });
+// throws: Expected a JSON-compatible value at $.count, received bigint 10
+
+restore({ json: { at: new Date() } });
+// throws: Expected a JSON-compatible value at $.at, received Date
+```
+
+Values handled by configured types—including `Date`, `URL`, `RegExp`,
+`Temporal`, `BigInt`, `undefined`, and special numbers with `defaultTypes`—remain
+valid. Unregistered `Map`/`Set` instances, functions, symbols, class instances,
+sparse arrays, `NaN`/`Infinity` when their type is disabled, and `-0` are
+rejected.
+
+On `restore`, only the input `json` is validated. Results returned by custom
+type `restore` functions may still contain non-JSON values such as `Date` or
+`Map`.
 
 ## Handling nested data
 

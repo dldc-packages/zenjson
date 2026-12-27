@@ -200,6 +200,91 @@ test("does not pollute prototypes through json keys or metadata paths", () => {
   expect(Object.prototype).not.toHaveProperty("polluted");
 });
 
+test("traverses objects with an own constructor property", () => {
+  const at = new Date(Date.UTC(2020, 1, 1));
+  const input = { constructor: "not a constructor", at };
+  const sanitized = sanitizeAll(input);
+
+  expect(sanitized).toEqual({
+    json: {
+      constructor: "not a constructor",
+      at: "2020-02-01T00:00:00.000Z",
+    },
+    meta: {
+      values: { at: ["date"] },
+      v: 1,
+    },
+  });
+
+  const restored = restoreAll(JSON.parse(JSON.stringify(sanitized))) as typeof input;
+  expect(restored.constructor).toBe("not a constructor");
+  expect(restored.at).toBeInstanceOf(Date);
+  expect(restored.at.getTime()).toBe(at.getTime());
+});
+
+test("restores metadata nested under an own constructor property", () => {
+  const sanitized = sanitizeAll({
+    constructor: { at: new Date(Date.UTC(2020, 1, 1)) },
+  });
+  expect(sanitized).toEqual({
+    json: { constructor: { at: "2020-02-01T00:00:00.000Z" } },
+    meta: {
+      values: { "constructor.at": ["date"] },
+      v: 1,
+    },
+  });
+
+  const restored = restore({
+    json: { constructor: { at: "2020-02-01T00:00:00.000Z" } },
+    meta: {
+      values: { "constructor.at": ["date"] },
+      v: 1,
+    },
+  }) as any;
+  expect(restored.constructor.at).toBeInstanceOf(Date);
+  expect(restored.constructor.at.getTime()).toBe(Date.UTC(2020, 1, 1));
+});
+
+test("rejects cyclic objects and arrays with a clear error", () => {
+  const object: any = { name: "a" };
+  object.self = object;
+  expect(() => sanitizeAll(object)).toThrowError("Cannot sanitize cyclic data: cycle detected");
+
+  const array: any[] = [];
+  array.push(array);
+  expect(() => sanitizeAll(array)).toThrowError("Cannot sanitize cyclic data: cycle detected");
+
+  const set = new Set<any>();
+  set.add(set);
+  expect(() => sanitizeAll(set)).toThrowError("Cannot sanitize cyclic data: cycle detected");
+});
+
+test("allows shared references that are not cyclic", () => {
+  const at = new Date(Date.UTC(2020, 1, 1));
+  const shared = { at };
+  const data = { a: shared, b: shared };
+
+  const sanitized = sanitizeAll(data);
+  expect(sanitized).toEqual({
+    json: {
+      a: { at: "2020-02-01T00:00:00.000Z" },
+      b: { at: "2020-02-01T00:00:00.000Z" },
+    },
+    meta: {
+      values: {
+        "a.at": ["date"],
+        "b.at": ["date"],
+      },
+      v: 1,
+    },
+  });
+
+  const restored = restoreAll(JSON.parse(JSON.stringify(sanitized))) as any;
+  expect(restored.a.at).toBeInstanceOf(Date);
+  expect(restored.b.at).toBeInstanceOf(Date);
+  expect(restored.a).not.toBe(restored.b);
+});
+
 test("rejects custom types whose payload root is not JSON-safe", () => {
   const invalidType: ICustomType<string, unknown> = {
     name: "invalid",
