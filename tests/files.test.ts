@@ -50,13 +50,23 @@ test("Sanitize files using ctx.state", () => {
   const sanitized = sanitize(data, state);
 
   expect(sanitized).toEqual({
-    arr: [
-      {
-        file1: ["file", expect.any(String)],
-        file2: ["file", expect.any(String)],
+    json: {
+      arr: [
+        {
+          file1: expect.any(String),
+          file2: expect.any(String),
+        },
+      ],
+      file3: expect.any(String),
+    },
+    meta: {
+      values: {
+        "arr.0.file1": ["file"],
+        "arr.0.file2": ["file"],
+        file3: ["file"],
       },
-    ],
-    file3: ["file", expect.any(String)],
+      v: 1,
+    },
   });
   expect(Array.from(state.getOrFail(filesKey).keys())).toEqual([
     expect.any(String),

@@ -5,7 +5,10 @@ export type TZenjsonErreurData =
   | { kind: "KeyNotFound"; keyName: string }
   | { kind: "UnexpectedSpecialValue"; value: unknown }
   | { kind: "InvalidSerializedSpecialValue"; value: string }
-  | { kind: "DuplicatedCustomTypeName"; typeName: string };
+  | { kind: "DuplicatedCustomTypeName"; typeName: string }
+  | { kind: "InvalidResult"; reason: string }
+  | { kind: "InvalidMetaPath"; path: string }
+  | { kind: "InvalidSanitizedValue"; typeName: string; value: unknown };
 
 const ZenjsonErreurInternal: TErreurStore<TZenjsonErreurData> =
   createErreurStore<TZenjsonErreurData>();
@@ -46,6 +49,31 @@ export function throwDuplicatedCustomTypeName(typeName: string): never {
     {
       kind: "DuplicatedCustomTypeName",
       typeName,
+    },
+  );
+}
+
+export function throwInvalidResult(reason: string): never {
+  return ZenjsonErreurInternal.setAndThrow(`Invalid zenjson result: ${reason}`, {
+    kind: "InvalidResult",
+    reason,
+  });
+}
+
+export function throwInvalidMetaPath(path: string): never {
+  return ZenjsonErreurInternal.setAndThrow(`Invalid metadata path: "${path}"`, {
+    kind: "InvalidMetaPath",
+    path,
+  });
+}
+
+export function throwInvalidSanitizedValue(typeName: string, value: unknown): never {
+  return ZenjsonErreurInternal.setAndThrow(
+    `Custom type "${typeName}" must return a JSON-safe value at the root of its sanitized payload`,
+    {
+      kind: "InvalidSanitizedValue",
+      typeName,
+      value,
     },
   );
 }

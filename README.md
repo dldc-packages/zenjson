@@ -11,7 +11,7 @@ JSON.stringify({ createdAt: new Date() });
 This works but the date is converted into a string so when you `JSON.parse` the
 result you don't get a `Date` back.
 
-ZenJSON allow you to transform you data into a new one that can safely be
+ZenJSON allows you to transform your data into a new one that can safely be
 `stringify`ed. Of course you can also do the reverse operation to get back your
 original data.
 
@@ -30,7 +30,7 @@ const data = {
 // sanitize your data before calling JSON.stringify
 const str = JSON.stringify(sanitize(data));
 
-// restore afer calling JSON.parse to get back the original data
+// restore after calling JSON.parse to get back the original data
 const parsed = restore(JSON.parse(str));
 
 assert(parsed.createdAt instanceof Date);
@@ -53,45 +53,85 @@ ESM import:
 import { restore, sanitize } from "@dldc/zenjson";
 ```
 
-## Suported data type
+## Supported data type
 
 By default ZenJSON supports the following types:
 
-- Any data normally suported in JSON (string, number, boolean, null, object,
+- Any data normally supported in JSON (string, number, boolean, null, object,
   array)
 - `Date`
 - Special numbers: `Infinity`, `-Infinity` and `NaN`
 - `undefined`
 
-## How does it works
+## How does it work
 
-When you call `sanitize`, ZenJSON will traverse your data and match it against a
-list of custom types. When a value matches a type, it will replace the value
-into a tuple of two elements (the first element is the name of the type, the
-second is the sanitized value).
+`sanitize` returns an object with two properties:
 
-For example if you call `sanitize(NaN)` it will produce the following result:
-`['number', 'NaN']`.
+- `json`: a JSON-compatible representation of your data.
+- `meta`: optional metadata describing where custom types are located in `json`.
 
-If you then call the `restore` function with this tuple:
-`restore(['number', 'NaN'])` it will return `NaN`.
+For example:
 
-**Note**: Both `sanitize` and `restore` create a shallow copy, even if no change
-is made.
+```ts
+sanitize(NaN);
+// {
+//   json: "NaN",
+//   meta: { values: ["number"], v: 1 }
+// }
+```
+
+For nested values, `meta.values` maps paths in `json` to type annotations:
+
+```ts
+sanitize({
+  at: new Date("2026-01-02T12:00:00.000Z"),
+  items: [undefined],
+});
+// {
+//   json: {
+//     at: "2026-01-02T12:00:00.000Z",
+//     items: [null]
+//   },
+//   meta: {
+//     values: {
+//       at: ["date"],
+//       "items.0": ["undefined"]
+//     },
+//     v: 1
+//   }
+// }
+```
+
+Paths use dots to traverse objects and arrays. Literal dots and backslashes in
+object keys are escaped with a backslash. A metadata node is either
+`["typeName"]` or `["typeName", children]`, where `children` contains paths
+relative to the value of that custom type. `meta` is omitted when the value
+contains only ordinary JSON data.
+
+Type information lives outside `json`, so ordinary arrays that happen to look
+like metadata are never misinterpreted:
+
+```ts
+sanitize(["date", "time"]);
+// { json: ["date", "time"] }
+```
+
+**Note**: Both `sanitize` and `restore` create copies, even if no change is
+made.
 
 ## Custom types
 
 You can provide your own custom types and even replace the default ones using
 the `createSanitize` and `createRestore` functions.
 
-These functions take one argument: the list of supported types. The defaults
+These functions take one argument: the list of supported types. The default
 supported types are exposed as `defaultTypes`.
 
-- The `sanitize` function correspond to `createSanitize(defaultTypes)`
-- The `restore` function correspond to `createRestore(defaultTypes)`
+- The `sanitize` function corresponds to `createSanitize(defaultTypes)`
+- The `restore` function corresponds to `createRestore(defaultTypes)`
 
-If you use one of the `create` function you probably want to add your own custom
-type:
+If you use one of the `create` functions you probably want to add your own
+custom type:
 
 ```ts
 import { createSanitize, defaultTypes } from "@dldc/zenjson";
@@ -106,19 +146,17 @@ const sanitize = createSanitize([
 
 ## Defining a custom type
 
-**Note**: If you use TypeScript you can use the `ICustomType` export to defined
-you types.
+**Note**: If you use TypeScript you can use the `ICustomType` export to define
+your types.
 
 A custom type is an object with the following properties:
 
-- `name`: This identify your type. It must be unique. The defaults types uses
-  the following names: `undefined`, `number`, `array`, `date`.
-- `check`: A function that receive a value and return `true` if it has the
-  correct type.
-- `sanitize`: A function that receive the value and must return a
-  JSON-compatible version of it (for example `(date) => date.toISOString()`).
-- `restore`: A function that receive the sanitized value and must return the
-  restored value (for example `(dateStr) => parseISO(dateStr)`).
+- `name`: Identifies your type. It must be unique across all configured types.
+- `check`: Receives a value and returns `true` if it matches this type.
+- `sanitize`: Receives the value and returns its JSON-compatible representation
+  (for example `(date) => date.toISOString()`).
+- `restore`: Receives the sanitized representation and returns the restored
+  value (for example `(dateStr) => new Date(dateStr)`).
 
 Here is an example of a custom type that handles
 [BigInt](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt):
@@ -137,62 +175,35 @@ const sanitize = createSanitize([...defaultTypes, bigintType]);
 const restore = createRestore([...defaultTypes, bigintType]);
 
 const data = { num: 123456789123456789123456n };
-const sanitized = sanitize(data); // { num: ['bigint', '123456789123456789123456'] }
+const sanitized = sanitize(data);
+// {
+//   json: { num: "123456789123456789123456" },
+//   meta: { values: { num: ["bigint"] }, v: 1 }
+// }
 const restored = restore(sanitized); // { num: 123456789123456789123456n }
 ```
 
-**Note**: The `check`, `sanitize` and `restore` also receive a second parameter:
-`ctx`. This is an object that contains some usefull data and functions.
+**Note**: The `check`, `sanitize` and `restore` functions also receive a second
+parameter: `ctx`. This is an object containing useful data such as `ctx.state`.
 
-Take a look a the
+Take a look at the
 [`types.ts` file](https://github.com/etienne-dldc/zenjson/blob/main/src/types.ts)
-to see how the defaults types are implemented.
+to see how the default types are implemented.
 
-By the way, each one of the default types are exported and can be used
-indivdually. They are four types:
+Each default type is exported and can be used individually:
 
 - `dateType` (name: `date`) handles `Date` objects
 - `undefinedType` (name: `undefined`) handles `undefined` values
 - `specialNumberType` (name: `number`) handles `NaN`, `Infinity` and `-Infinity`
-- `arrayType` (name: `array`) handles special cases (see below)
-
-## The `arrayType` custom type
-
-You might be wonderring what happens if your data looks like one of the
-sanitized tuple, for example you might have something like this:
-
-```js
-const data = {
-  keys: ["date", "time"],
-};
-```
-
-This object might cause an error because the `restore` function will interpret
-the `['date', 'time']` as a sanitized value and will try to transform it into a
-date.
-
-To solve this ZenJSON include the `arrayType` in the list of default types. This
-type will tranform any array that looks like a sanitized tuple into a tuple
-`['array', __THE_ARRAY__]`.
-
-In the example above the result of `sanitize(data)` is:
-
-```js
-const result = {
-  keys: ["array", ["date", "time"]],
-};
-```
-
-Which is correctly `restore`d into the original object.
-
-**Important**: When you define your own types you should always include the
-`arrayType` to avoid the problem desribed above.
 
 ## Handling nested data
 
-ZenJSON handles nested array and object but it will stop as soon as a custom
-type matches. If you want to sanitize data inside f your custom type, you can
-use the `ctx.sanitize` and `ctx.restore`.
+ZenJSON handles nested arrays and objects but stops traversing a value as soon
+as a custom type matches. The JSON-compatible value returned by `sanitize` may
+still contain nested values; ZenJSON traverses those children automatically and
+records their annotations relative to the custom type. During `restore`, nested
+values are restored first and then passed to the custom type's `restore`
+function.
 
 Here is an example of a custom type for
 [`Set`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set):
@@ -200,25 +211,20 @@ Here is an example of a custom type for
 ```ts
 const setType = {
   name: "set",
-  check: (val) => val && val instanceof Set,
-  sanitize: (val, ctx) => {
-    // extract list of values
-    const setValues = Array.from(set.values());
-    // use ctx.sanitize to sanitize items inside the set
-    return setValues.map((item) => ctx.sanitize(item));
-  },
-  restore: (val, ctx) => {
-    const restoredValues = val.map((item) => ctx.restore(item));
-    return new Set(restoredValues);
-  },
+  check: (val) => val instanceof Set,
+  sanitize: (val) => Array.from(val.values()),
+  restore: (values) => new Set(values),
 };
 ```
 
+If a `Set` contains a `Date`, the date is still restored before the `Set` is
+reconstructed.
+
 ## Using `ctx.state`
 
-For more advanced use case you can use the `ctx.state` to store data outside of
-the sanitized / restored data. This object is a `ITypedMap` (a `WeakMap` that
-use a special key to enforce type safety).
+For more advanced use cases you can use `ctx.state` to store data outside of
+the sanitized / restored data. This object is an `ITypedMap` (a `WeakMap` that
+uses a special key to enforce type safety).
 
 When you call `sanitize` or `restore` you can pass a second argument that will
 be used as the initial state of the `ctx.state`.
@@ -234,4 +240,4 @@ const sanitized = sanitize(data, state);
 state.get(someKey);
 ```
 
-Take a look at [this test file]('./tests/files.test.ts) for an example.
+Take a look at [this test file](./tests/files.test.ts) for an example.

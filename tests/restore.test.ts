@@ -1,54 +1,101 @@
+// deno-lint-ignore-file no-explicit-any
+
 import { expect, test } from "vite-plus/test";
 import { createRestore, defaultTypes, type ICustomType, restore } from "../mod.ts";
 
 test("restore primitive", () => {
-  expect(restore("foo")).toBe("foo");
-  expect(restore(42)).toBe(42);
-  expect(restore(null)).toBe(null);
+  expect(restore({ json: "foo" })).toBe("foo");
+  expect(restore({ json: 42 })).toBe(42);
+  expect(restore({ json: null })).toBe(null);
 });
 
 test("restore object and array", () => {
-  expect(restore([1, 2, 3])).toEqual([1, 2, 3]);
-  expect(restore({ a: true, b: false })).toEqual({ a: true, b: false });
+  expect(restore({ json: [1, 2, 3] })).toEqual([1, 2, 3]);
+  expect(restore({ json: { a: true, b: false } })).toEqual({ a: true, b: false });
 });
 
-test("restore return a new object", () => {
+test("restore returns a new object", () => {
   const obj = { a: true, b: false };
-  expect(restore(obj)).toEqual({ a: true, b: false });
-  expect(restore(obj)).not.toBe(obj);
+  const restored = restore({ json: obj });
+  expect(restored).toEqual({ a: true, b: false });
+  expect(restored).not.toBe(obj);
 });
 
 test("restore undefined", () => {
-  expect(restore(["undefined", null])).toEqual(undefined);
+  expect(restore({ json: null, meta: { values: ["undefined"], v: 1 } })).toBe(undefined);
 });
 
 test("restore undefined in array", () => {
-  expect(restore([["undefined", null]])).toEqual([undefined]);
+  expect(
+    restore({
+      json: [null],
+      meta: { values: { "0": ["undefined"] }, v: 1 },
+    }),
+  ).toEqual([undefined]);
 });
 
-test("restore array when it look like sanitized value", () => {
-  expect(restore(["array", ["undefined", null]])).toEqual(["undefined", null]);
+test("restore array that looks like a type annotation", () => {
+  expect(restore({ json: ["date", "2021-07-20T00:00:00.000Z"] })).toEqual([
+    "date",
+    "2021-07-20T00:00:00.000Z",
+  ]);
 });
 
 test("restore special numbers", () => {
-  expect(restore(["number", "NaN"])).toEqual(NaN);
-  expect(restore(["number", "Infinity"])).toEqual(Infinity);
-  expect(restore(["number", "-Infinity"])).toEqual(-Infinity);
+  expect(restore({ json: "NaN", meta: { values: ["number"], v: 1 } })).toBe(NaN);
+  expect(restore({ json: "Infinity", meta: { values: ["number"], v: 1 } })).toBe(Infinity);
+  expect(restore({ json: "-Infinity", meta: { values: ["number"], v: 1 } })).toBe(-Infinity);
 });
 
 test("restore Date", () => {
-  expect(restore(["date", "2021-07-20T00:00:00.000Z"])).toEqual(new Date(Date.UTC(2021, 6, 20)));
+  expect(
+    restore({
+      json: "2021-07-20T00:00:00.000Z",
+      meta: { values: ["date"], v: 1 },
+    }),
+  ).toEqual(new Date(Date.UTC(2021, 6, 20)));
 });
 
-test("restore array that look like serialized", () => {
-  expect(restore(["foo", 42])).toEqual(["foo", 42]);
+test("restore object containing json and meta properties", () => {
+  const data = {
+    json: { at: new Date(Date.UTC(2021, 6, 20)) },
+    meta: { values: ["date"], v: 1 },
+  };
+  const serialized = {
+    json: {
+      json: { at: "2021-07-20T00:00:00.000Z" },
+      meta: { values: ["date"], v: 1 },
+    },
+    meta: {
+      values: { "json.at": ["date"] },
+      v: 1,
+    },
+  };
+  expect(restore(JSON.parse(JSON.stringify(serialized)))).toEqual(data);
+});
+
+test("restore rejects the old tuple payloads", () => {
+  expect(() => restore(["date", "2021-07-20T00:00:00.000Z"])).toThrow();
+  expect(() => restore({ json: ["date", "2021-07-20T00:00:00.000Z"] })).not.toThrow();
+});
+
+test("restore rejects malformed results", () => {
+  expect(() => restore(42)).toThrow();
+  expect(() => restore({})).toThrow();
+  expect(() => restore({ json: 42, meta: "nope" })).toThrow();
+  expect(() => restore({ json: 42, meta: { v: 2 } })).toThrow();
+  expect(() =>
+    restore({
+      json: "unknown",
+      meta: { values: ["unknown"], v: 1 },
+    }),
+  ).toThrow();
 });
 
 test("fail if multiple types have the same name", () => {
   expect(() => createRestore([...defaultTypes, ...defaultTypes])).toThrow();
 });
 
-// deno-lint-ignore no-explicit-any
 const mapType: ICustomType<Map<any, any>, Array<[any, any]>> = {
   name: "map",
   check: (val) => val instanceof Map,
@@ -59,6 +106,11 @@ const mapType: ICustomType<Map<any, any>, Array<[any, any]>> = {
 const customRestore = createRestore([...defaultTypes, mapType]);
 
 test("custom type is used", () => {
-  expect(customRestore(["map", []])).toEqual(new Map());
-  expect(customRestore(["map", [["foo", 42]]])).toEqual(new Map([["foo", 42]]));
+  expect(customRestore({ json: [], meta: { values: ["map"], v: 1 } })).toEqual(new Map());
+  expect(
+    customRestore({
+      json: [["foo", 42]],
+      meta: { values: ["map"], v: 1 },
+    }),
+  ).toEqual(new Map([["foo", 42]]));
 });

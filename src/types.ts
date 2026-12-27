@@ -7,6 +7,28 @@ import {
 } from "./erreur.ts";
 import type { ITypedMap } from "./typedMap.ts";
 
+export type TZenjsonJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | TZenjsonJsonValue[]
+  | { [key: string]: TZenjsonJsonValue };
+
+export type TZenjsonMetaNode =
+  | [typeName: string]
+  | [typeName: string, children: Record<string, TZenjsonMetaNode>];
+
+export interface IZenjsonMeta {
+  values?: TZenjsonMetaNode | Record<string, TZenjsonMetaNode>;
+  v: 1;
+}
+
+export interface IZenjsonResult {
+  json: TZenjsonJsonValue;
+  meta?: IZenjsonMeta;
+}
+
 export interface ICheckContext {
   readonly validTypes: readonly string[];
   readonly state: ITypedMap;
@@ -14,37 +36,22 @@ export interface ICheckContext {
 
 export interface ISanitizeContext {
   readonly validTypes: readonly string[];
-  readonly sanitize: (val: unknown) => unknown;
   readonly state: ITypedMap;
 }
 
 export interface IRestoreContext {
   readonly validTypes: readonly string[];
-  readonly restore: (val: unknown) => unknown;
   readonly state: ITypedMap;
 }
 
 export interface ICustomType<T, Sanitized = unknown> {
   readonly name: string;
   readonly check: (val: unknown, ctx: ICheckContext) => boolean;
-  readonly sanitize: (val: T, ctx: ISanitizeContext) => unknown;
+  readonly sanitize: (val: T, ctx: ISanitizeContext) => Sanitized;
   readonly restore: (sanitized: Sanitized, ctx: IRestoreContext) => T;
 }
 
 export type TCustomTypes = readonly ICustomType<any, any>[];
-
-export function isSanitizedTuple(
-  item: unknown,
-  validTypes: readonly string[],
-): item is [string, unknown] {
-  return Boolean(
-    item &&
-    Array.isArray(item) &&
-    item.length === 2 &&
-    typeof item[0] === "string" &&
-    validTypes.includes(item[0]),
-  );
-}
 
 export const dateType: ICustomType<Date, string> = {
   name: "date",
@@ -92,15 +99,7 @@ export const specialNumberType: ICustomType<number, "Infinity" | "-Infinity" | "
   },
 };
 
-// detect array that would be restored as custom type and convert them into a custom type
-export const arrayType: ICustomType<Array<any>, Array<any>> = {
-  name: "array",
-  check: (val, ctx) => isSanitizedTuple(val, ctx.validTypes),
-  sanitize: (val, ctx) => val.map((v) => ctx.sanitize(v)),
-  restore: (val, ctx) => val.map((v) => ctx.restore(v)),
-};
-
-export const defaultTypes: TCustomTypes = [dateType, undefinedType, specialNumberType, arrayType];
+export const defaultTypes: TCustomTypes = [dateType, undefinedType, specialNumberType];
 
 export function validateTypes(types: TCustomTypes): void {
   const names = new Set();

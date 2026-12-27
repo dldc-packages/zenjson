@@ -25,13 +25,26 @@ export function isPlainObject(o: unknown): o is Record<string, unknown> {
   return true;
 }
 
+export function hasOwn(obj: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+export function setOwn<T extends object>(target: T, key: PropertyKey, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
 export function mapObject(
   obj: Record<string, unknown>,
   mapper: (v: unknown, key: string) => unknown,
 ): Record<string, unknown> {
   const res: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(obj)) {
-    res[key] = mapper(val, key);
+    setOwn(res, key, mapper(val, key));
   }
   return res;
 }

@@ -1,9 +1,20 @@
-import { throwCustomTypeNotFound } from "./erreur.ts";
+import { throwCustomTypeNotFound, throwInvalidResult } from "./erreur.ts";
+import { parseMetaPath } from "./meta.ts";
 import type { ITypedMap } from "./typedMap.ts";
 import { createTypedMap } from "./typedMap.ts";
-import type { IRestoreContext, TCustomTypes } from "./types.ts";
-import { defaultTypes, isSanitizedTuple, validateTypes } from "./types.ts";
-import { isPlainObject, mapObject } from "./utils.ts";
+import type { IRestoreContext, TCustomTypes, TZenjsonMetaNode } from "./types.ts";
+import { defaultTypes, validateTypes } from "./types.ts";
+import { hasOwn, isPlainObject, setOwn } from "./utils.ts";
+
+interface IMetaTrieNode {
+  annotation?: TZenjsonMetaNode;
+  children?: Map<string, IMetaTrieNode>;
+}
+
+interface IReadResult {
+  readonly json: unknown;
+  readonly values?: TZenjsonMetaNode | Record<string, TZenjsonMetaNode>;
+}
 
 export function createRestore(customTypes: TCustomTypes): typeof restore {
   validateTypes(customTypes);
@@ -24,25 +35,150 @@ function restoreInternal(
   const validTypes = customTypes.map((t) => t.name);
   const restoreCtx: IRestoreContext = {
     validTypes,
-    restore: (val) => tranverse(val),
     state,
   };
-  function tranverse(item: unknown): unknown {
-    if (isSanitizedTuple(item, validTypes)) {
-      const [typeName, sanitized] = item;
-      const type = customTypes.find((t) => t.name === typeName);
-      if (!type) {
-        return throwCustomTypeNotFound(typeName);
-      }
-      return type.restore(sanitized, restoreCtx);
-    }
-    if (Array.isArray(item)) {
-      return item.map((v) => tranverse(v));
-    }
-    if (isPlainObject(item)) {
-      return mapObject(item, (v) => tranverse(v));
-    }
-    return item;
+  const { json, values } = readResult(data);
+
+  if (values === undefined) {
+    return copyJson(json);
   }
-  return tranverse(data);
+  if (Array.isArray(values)) {
+    return restoreNode(json, values);
+  }
+  return restoreWithTrie(json, buildTrie(values));
+
+  function restoreWithTrie(value: unknown, trie: IMetaTrieNode): unknown {
+    if (trie.annotation) {
+      return restoreNode(value, trie.annotation);
+    }
+    if (!trie.children) {
+      return copyJson(value);
+    }
+    if (Array.isArray(value)) {
+      return value.map((item, index) => {
+        const child = trie.children?.get(String(index));
+        return child ? restoreWithTrie(item, child) : copyJson(item);
+      });
+    }
+    if (isPlainObject(value)) {
+      const result: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value)) {
+        const child = trie.children.get(key);
+        setOwn(result, key, child ? restoreWithTrie(item, child) : copyJson(item));
+      }
+      return result;
+    }
+    return copyJson(value);
+  }
+
+  function restoreNode(value: unknown, node: TZenjsonMetaNode): unknown {
+    const [typeName, children] = node;
+    const type = customTypes.find((t) => t.name === typeName);
+    if (!type) {
+      return throwCustomTypeNotFound(typeName);
+    }
+    const payload = children ? restoreWithTrie(value, buildTrie(children)) : copyJson(value);
+    return type.restore(payload, restoreCtx);
+  }
+}
+
+function readResult(data: unknown): IReadResult {
+  if (!isPlainObject(data) || !hasOwn(data, "json")) {
+    return throwInvalidResult("expected an object with a json property");
+  }
+  const json = data.json;
+  const meta = data.meta;
+  if (meta === undefined) {
+    return { json };
+  }
+  if (!isPlainObject(meta)) {
+    return throwInvalidResult("meta must be an object");
+  }
+  if (meta.v !== undefined && meta.v !== 1) {
+    return throwInvalidResult(`unsupported metadata version: ${JSON.stringify(meta.v)}`);
+  }
+  const values = meta.values;
+  if (values === undefined) {
+    return { json };
+  }
+  if (meta.v !== 1) {
+    return throwInvalidResult("meta.v must be 1 when meta.values is present");
+  }
+  validateMetaValues(values);
+  return { json, values };
+}
+
+function validateMetaValues(
+  values: unknown,
+): asserts values is TZenjsonMetaNode | Record<string, TZenjsonMetaNode> {
+  if (Array.isArray(values)) {
+    validateMetaNode(values);
+    return;
+  }
+  if (!isPlainObject(values)) {
+    return throwInvalidResult("meta.values must be an object or a metadata node");
+  }
+  for (const [path, node] of Object.entries(values)) {
+    parseMetaPath(path);
+    validateMetaNode(node);
+  }
+}
+
+function validateMetaNode(value: unknown): asserts value is TZenjsonMetaNode {
+  if (!Array.isArray(value) || (value.length !== 1 && value.length !== 2)) {
+    return throwInvalidResult("metadata nodes must be [typeName] or [typeName, children]");
+  }
+  if (typeof value[0] !== "string") {
+    return throwInvalidResult("metadata node type names must be strings");
+  }
+  if (value.length === 2) {
+    const children = value[1];
+    if (!isPlainObject(children)) {
+      return throwInvalidResult("metadata node children must be an object");
+    }
+    validateMetaChildren(children);
+  }
+}
+
+function validateMetaChildren(
+  children: Record<string, unknown>,
+): asserts children is Record<string, TZenjsonMetaNode> {
+  for (const [path, node] of Object.entries(children)) {
+    parseMetaPath(path);
+    validateMetaNode(node);
+  }
+}
+
+function buildTrie(annotations: Record<string, TZenjsonMetaNode>): IMetaTrieNode {
+  const root: IMetaTrieNode = {};
+  for (const [path, node] of Object.entries(annotations)) {
+    let current = root;
+    for (const segment of parseMetaPath(path)) {
+      if (!current.children) {
+        current.children = new Map();
+      }
+      let next = current.children.get(segment);
+      if (!next) {
+        next = {};
+        current.children.set(segment, next);
+      }
+      current = next;
+    }
+    current.annotation = node;
+  }
+  return root;
+}
+
+function copyJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => copyJson(item));
+  }
+  if (isPlainObject(value)) {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      setOwn(result, key, copyJson(item));
+    }
+    return result;
+  }
+  return value;
 }
